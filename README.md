@@ -15,3 +15,9 @@ https://mujeeb313.github.io/student-dashboard/ runs the same app inside the visi
 The first load takes about 20 seconds or more. Pushing to `main` updates it.
 
 This repository and the web version are public, including the students' names and results in `data/`.
+
+## Access
+
+Everyone can view the dashboard and download the PDF reports. The admin login adds uploads, the clean sheet, Excel and
+CSV files, and data checks. To change it, run `.venv/bin/python auth.py` and paste the two lines it prints into `auth.py`.
+On the public web version the login only hides admin tools; the code and `data/` in this repository stay readable.

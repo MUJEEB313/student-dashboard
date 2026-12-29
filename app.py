@@ -7,6 +7,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+import auth
 import data as D
 import report as R
 
@@ -104,7 +105,7 @@ def download(where, label, make, name, mime, key, **kw):
         where.download_button(label, make, name, mime, key=key, on_click="ignore", **kw)
         return
     slot, store = where.empty(), "file_" + key
-    now = (scope, tuple(names), up.file_id if up else None, st.session_state.get("log", True))
+    now = (admin, scope, tuple(names), up.file_id if up else None, st.session_state.get("log", True))
     ready = st.session_state.get(store)
     if not (ready and ready[0] == now) and slot.button(label, key=key + "_make", **kw):
         slot.button("Preparing...", key=key + "_wait", disabled=True)
@@ -143,10 +144,31 @@ def num(v, f="{:.1f}"):
 
 
 # ---------------------------------------------------------------- data source
+admin = st.session_state.get("admin", False)
+up = None
 with st.sidebar:
-    st.header("Data")
-    up = st.file_uploader("Use an updated sheet (CSV)", type="csv",
-                          help="Same columns as the 11th class data sheet. Nothing leaves this computer.")
+    if admin:
+        st.markdown(":material/verified_user: Logged in as **admin**")
+        if st.button("Log out", icon=":material/logout:", width="stretch"):
+            st.session_state.clear()
+            st.rerun()
+    else:
+        with st.form("login", border=False):
+            st.header("Admin login")
+            user = st.text_input("Username")
+            word = st.text_input("Password", type="password")
+            if st.form_submit_button("Log in", width="stretch"):
+                if auth.check(user, word):
+                    st.session_state["admin"] = True
+                    st.rerun()
+                st.error("Wrong username or password.")
+if not admin:  # view only: no table export or chart image buttons
+    st.html('<style>[data-testid="stElementToolbar"], .modebar {display: none !important}</style>')
+with st.sidebar:
+    if admin:
+        st.header("Data")
+        up = st.file_uploader("Use an updated sheet (CSV)", type="csv",
+                              help="Same columns as the 11th class data sheet. Nothing leaves this computer.")
     st.header("Options")
     zero = st.toggle("Count absences as 0%", help="Off: tests with zero marks are left out of averages.")
 try:
@@ -154,11 +176,12 @@ try:
 except Exception as e:
     st.error(f"This sheet could not be read. {e}")
     st.stop()
-with st.sidebar:
-    n_sus = int(full.Suspect.sum())
-    skip = st.toggle(f"Leave out {n_sus} possible copied results", disabled=not n_sus,
-                     help="Results that match a classmate's rank and marks for several tests in a row. "
-                          "See the Data checks tab.")
+n_sus = int(full.Suspect.sum())
+skip = admin and st.sidebar.toggle(f"Leave out {n_sus} possible copied results", disabled=not n_sus,
+                                   help="Results that match a classmate's rank and marks for several tests in a row. "
+                                        "See the Data checks tab.")
+if not admin:  # the "possible copy" flag is for staff to check, not for students
+    full = full.assign(Suspect=False)
 colour = {n: SLOTS[i] if i < len(SLOTS) else "#9c9c9c" for i, n in enumerate(sorted(full.Name.unique()))}
 
 st.html(f"""<div class="hd"><b>Student performance</b><span>{full.Name.nunique()} students, {full.TestID.nunique()} tests,
@@ -205,8 +228,9 @@ def scope_for(k):
 scope = scope_for(kind)
 
 tabs = st.tabs([":material/dashboard: Overview", ":material/person: Student report", ":material/menu_book: Chapters",
-                ":material/groups: Class comparison", ":material/list: All tests", ":material/fact_check: Data checks",
-                ":material/download: Downloads"])
+                ":material/groups: Class comparison", ":material/list: All tests",
+                ":material/download: Downloads",
+                *([":material/fact_check: Data checks"] if admin else [])])
 S = D.summary(d, ["Name", "Course"], zero).sort_values(["Course", "Average rank"])
 
 # ------------------------------------------------------------------- overview
@@ -390,39 +414,30 @@ with tabs[3]:
 with tabs[4]:
     q = st.text_input("Search topic or chapter")
     t = R.test_table(d).sort_values("Date", ascending=False)
+    if not admin:
+        t = t.drop(columns="Possible copy")
     if q:
         t = t[t.Chapter.str.contains(q, case=False, regex=False)
               | t["Topic (as entered)"].str.contains(q, case=False, regex=False)]
     st.caption(f"{len(t)} results")
     table(t, "tests", 560)
 
-# ----------------------------------------------------------------- data checks
-with tabs[5]:
-    if n_sus:
-        w = full[full.Suspect]
-        st.warning(f"{n_sus} results for {', '.join(w.Name.unique())} ({w.Date.min():%d %b} to {w.Date.max():%d %b %Y}) "
-                   "have the same rank and marks as a classmate's. They are still counted. Check them against the "
-                   "original records, or leave them out with the switch in the sidebar.")
-    st.markdown("\n".join(f"- {n}" for n in R.NOTES))
-    st.subheader(f"{len(issues)} entries fixed or flagged")
-    st.caption("'SheetRow' is the row number in the CSV. The original file is never changed.")
-    table(issues, "issues", 560)
-
 # ------------------------------------------------------------------- downloads
-with tabs[6]:
+with tabs[5]:
     if WEB:
         st.caption("Click a file to prepare it, which can take a few seconds. Then click Save file.")
-    with st.container(border=True, key="card_clean"):
-        st.markdown("**Clean sheet**")
-        st.write("Your whole sheet with the errors fixed and repeats removed, in the same columns, plus the chapter "
-                 "and paper total. It ignores the filters above. The Excel file also lists every change.")
-        x, y, _ = st.columns([1.2, 1.2, 3])
-        download(x, "Download clean sheet (Excel)", lambda: R.clean_excel(full, issues), "clean_sheet.xlsx",
-                          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary",
-                          key="dl_cx", width="stretch")
-        download(y, "Download clean sheet (CSV)",
-                          lambda: R.clean_sheet(full).to_csv(index=False).encode("utf-8-sig"), "clean_sheet.csv",
-                          "text/csv", key="dl_cc", width="stretch")
+    if admin:
+        with st.container(border=True, key="card_clean"):
+            st.markdown("**Clean sheet**")
+            st.write("Your whole sheet with the errors fixed and repeats removed, in the same columns, plus the chapter "
+                     "and paper total. It ignores the filters above. The Excel file also lists every change.")
+            x, y, _ = st.columns([1.2, 1.2, 3])
+            download(x, "Download clean sheet (Excel)", lambda: R.clean_excel(full, issues), "clean_sheet.xlsx",
+                              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary",
+                              key="dl_cx", width="stretch")
+            download(y, "Download clean sheet (CSV)",
+                              lambda: R.clean_sheet(full).to_csv(index=False).encode("utf-8-sig"), "clean_sheet.csv",
+                              "text/csv", key="dl_cc", width="stretch")
     st.subheader("PDF for each student")
     st.caption("Follows the filters above, except exam type: each file here covers either all tests or Weekly tests only.")
     sets = [("All tests", any_kind, scope_for("All")),
@@ -440,21 +455,36 @@ with tabs[6]:
                        "application/zip", type="primary", key="dl_zip")
     st.subheader("Reports")
     st.caption(f"Reports follow the filters above. Now: {scope}; {len(names)} students.")
-    a, b, c3 = st.columns(3)
-    with a.container(border=True, key="card_a", height="stretch"):
-        st.markdown("**Full analysis (Excel)**")
-        st.write("Student, subject, chapter, month and exam type statistics, trends, every test, and data checks.")
-        download(st, "Download Excel", lambda: R.excel(d, issues, scope, zero), "student_analysis.xlsx",
-                           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary",
-                           key="dl_x")
+    a, b, c3 = st.columns(3) if admin else (None, st.columns(2)[0], None)
+    if admin:
+        with a.container(border=True, key="card_a", height="stretch"):
+            st.markdown("**Full analysis (Excel)**")
+            st.write("Student, subject, chapter, month and exam type statistics, trends, every test, and data checks.")
+            download(st, "Download Excel", lambda: R.excel(d, issues, scope, zero), "student_analysis.xlsx",
+                               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary",
+                               key="dl_x")
     with b.container(border=True, key="card_b", height="stretch"):
         st.markdown("**Combined report (PDF)**")
         st.write("A summary page, then every student, in one file.")
         log = st.checkbox("Include the list of every test", True, key="log")
         download(st, "Download PDF", lambda: R.pdf(d, names, scope, zero, log),
                            "all_students_report.pdf", "application/pdf", type="primary", key="dl_p")
-    with c3.container(border=True, key="card_c3", height="stretch"):
-        st.markdown("**Filtered test results (CSV)**")
-        st.write("One row per student per test for the current filters, with gaps to class average and highest.")
-        download(st, "Download CSV", lambda: R.test_table(d).to_csv(index=False).encode("utf-8-sig"),
-                           "test_results.csv", "text/csv", type="primary", key="dl_c")
+    if admin:
+        with c3.container(border=True, key="card_c3", height="stretch"):
+            st.markdown("**Filtered test results (CSV)**")
+            st.write("One row per student per test for the current filters, with gaps to class average and highest.")
+            download(st, "Download CSV", lambda: R.test_table(d).to_csv(index=False).encode("utf-8-sig"),
+                               "test_results.csv", "text/csv", type="primary", key="dl_c")
+
+# ----------------------------------------------------------------- data checks
+if admin:
+    with tabs[6]:
+        if n_sus:
+            w = full[full.Suspect]
+            st.warning(f"{n_sus} results for {', '.join(w.Name.unique())} ({w.Date.min():%d %b} to {w.Date.max():%d %b %Y}) "
+                       "have the same rank and marks as a classmate's. They are still counted. Check them against the "
+                       "original records, or leave them out with the switch in the sidebar.")
+        st.markdown("\n".join(f"- {n}" for n in R.NOTES))
+        st.subheader(f"{len(issues)} entries fixed or flagged")
+        st.caption("'SheetRow' is the row number in the CSV. The original file is never changed.")
+        table(issues, "issues", 560)
