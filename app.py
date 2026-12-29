@@ -1,4 +1,6 @@
 import io
+import sys
+from html import escape
 from pathlib import Path
 
 import pandas as pd
@@ -15,6 +17,28 @@ RAMP = ["#cce3fd", "#84b9f3", "#338ced", "#1b64be", "#0e3d7e"]
 INK, MUTED, GRID = "#191919", "#666666", "#e7e7e7"
 
 st.set_page_config("Student performance", "📊", layout="wide")
+st.html("""<style>
+[data-testid="stMainBlockContainer"] {padding-top: 2.2rem; padding-bottom: 3rem; max-width: 1360px}
+[data-testid="stMain"] h3 {font-size: 1.12rem; font-weight: 650; padding: .6rem 0 .2rem}
+[data-testid="stPlotlyChart"] {background: #fff; border: 1px solid #e1e5ea; border-radius: 12px; overflow: hidden}
+[data-testid="stMetric"] {background: #fff; border: 1px solid #e1e5ea; border-radius: 12px; padding: 12px 16px}
+[data-testid="stMetricValue"] {font-size: 1.7rem; font-weight: 650}
+[class*="st-key-card_"] {background: #fff}
+.hd {background: #0e3d7e; border-radius: 14px; padding: 20px 26px; color: #fff}
+.hd b {font-size: 1.6rem; font-weight: 700; display: block; line-height: 1.3}
+.hd span {color: #cce3fd; font-size: .95rem}
+.cards {display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 16px}
+.cd {background: #fff; border: 1px solid #e1e5ea; border-radius: 14px; padding: 18px 20px; color: #191919}
+.cd .top {display: flex; justify-content: space-between; align-items: flex-start}
+.cd .nm {font-weight: 650; font-size: 1.08rem}
+.cd .mu {color: #666; font-size: .82rem}
+.cd .rk {text-align: right; line-height: 1.1}
+.cd .rk b {font-size: 2.1rem; font-weight: 700; color: #1757ac; display: block}
+.cd .bar {height: 7px; border-radius: 4px; background: #e4ecf6; margin: 6px 0 14px; overflow: hidden}
+.cd .bar i {display: block; height: 100%; background: #257de0; border-radius: 4px}
+.cd .row {display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid #e7e7e7; padding-top: 12px}
+.cd .row b {display: block; font-size: 1.12rem; font-weight: 650}
+</style>""")
 
 
 @st.cache_data(show_spinner="Reading the sheet...")
@@ -23,7 +47,7 @@ def load(raw):
 
 
 def style(fig, height=340, pct="y"):
-    fig.update_layout(height=height, margin=dict(l=8, r=8, t=36, b=8), plot_bgcolor="white", paper_bgcolor="white",
+    fig.update_layout(height=height, margin=dict(l=16, r=20, t=44, b=16), plot_bgcolor="white", paper_bgcolor="white",
                       font=dict(color=MUTED, size=12), hoverlabel=dict(bgcolor="white", font_color=INK),
                       legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0, title=None), bargap=.35,
                       bargroupgap=.08, barcornerradius=4)
@@ -71,6 +95,49 @@ def rank_axis(fig, height=340):
     return fig
 
 
+WEB = sys.platform == "emscripten"  # running inside the visitor's browser (GitHub Pages)
+
+
+def download(where, label, make, name, mime, key, **kw):
+    """Build the file when asked for. In the browser version that takes two clicks: prepare, then save."""
+    if not WEB:
+        where.download_button(label, make, name, mime, key=key, on_click="ignore", **kw)
+        return
+    slot, store = where.empty(), "file_" + key
+    now = (scope, tuple(names), up.file_id if up else None, st.session_state.get("log", True))
+    ready = st.session_state.get(store)
+    if not (ready and ready[0] == now) and slot.button(label, key=key + "_make", **kw):
+        slot.button("Preparing...", key=key + "_wait", disabled=True)
+        ready = st.session_state[store] = (now, make())
+    if ready and ready[0] == now:
+        slot.download_button("Save file", ready[1], name, mime, key=key + "_save", on_click="ignore",
+                             icon=":material/download:", **{**kw, "type": "primary"})
+
+
+MAIN = ["Name", "Course", "Subject", "Chapter", "Exam type", "Tests taken", "Average rank", "Best rank", "Times ranked 1st",
+        "Top-10 ranks", "Average %", "Class avg %", "Gap to class avg", "Class highest %", "Gap to highest"]
+
+
+def stats_table(t, key):
+    """The main columns, with every statistic one click away."""
+    table(t[[c for c in MAIN if c in t.columns]], key)
+    with st.expander("Show every statistic"):
+        table(t, key + "_all")
+
+
+def student_card(r):
+    share = r["Top-10 (% of ranks)"]
+    share = 0 if pd.isna(share) else share
+    return f"""<div class="cd"><div class="top"><div><div class="nm">{escape(r['Name'])}</div>
+      <div class="mu">{escape(r['Course'])}, {r['Tests taken']} of {r['Tests held']} tests taken</div></div>
+      <div class="rk"><b>{num(r['Average rank'])}</b><span class="mu">average rank</span></div></div>
+      <div class="mu" style="margin-top:12px">Top 10 in {r['Top-10 ranks']} of {r['Ranks counted']} ranked tests</div>
+      <div class="bar"><i style="width:{share:.0f}%"></i></div>
+      <div class="row"><div><b>{r['Times ranked 1st']}</b><span class="mu">times 1st</span></div>
+      <div><b>{r['Average %']:.1f}%</b><span class="mu">average marks</span></div>
+      <div><b>{num(r['Gap to class avg'], '{:+.1f}')}</b><span class="mu">vs class avg</span></div></div></div>"""
+
+
 def num(v, f="{:.1f}"):
     return "n/a" if pd.isna(v) else f.format(v)
 
@@ -94,7 +161,8 @@ with st.sidebar:
                           "See the Data checks tab.")
 colour = {n: SLOTS[i] if i < len(SLOTS) else "#9c9c9c" for i, n in enumerate(sorted(full.Name.unique()))}
 
-st.title("Student performance")
+st.html(f"""<div class="hd"><b>Student performance</b><span>{full.Name.nunique()} students, {full.TestID.nunique()} tests,
+{full.Date.min():%d %b %Y} to {full.Date.max():%d %b %Y}. Ordered by rank, where 1 is best.</span></div>""")
 
 # -------------------------------------------------------------------- filters
 c = st.columns([1, 1.9, 1.9, 1, 2.1])
@@ -136,7 +204,9 @@ def scope_for(k):
 
 scope = scope_for(kind)
 
-tabs = st.tabs(["Overview", "Student report", "Chapters", "Class comparison", "All tests", "Data checks", "Downloads"])
+tabs = st.tabs([":material/dashboard: Overview", ":material/person: Student report", ":material/menu_book: Chapters",
+                ":material/groups: Class comparison", ":material/list: All tests", ":material/fact_check: Data checks",
+                ":material/download: Downloads"])
 S = D.summary(d, ["Name", "Course"], zero).sort_values(["Course", "Average rank"])
 
 # ------------------------------------------------------------------- overview
@@ -146,13 +216,7 @@ with tabs[0]:
                    "Compare students within a course.")
     for crs, t in S.groupby("Course"):
         st.subheader(f"{crs} students")
-        for col, r in zip(st.columns(max(len(t), 3)), t.to_dict("records")):
-            with col.container(border=True):
-                st.metric(r["Name"], num(r["Average rank"]), help="Average rank. 1 is best.")
-                st.caption(f"Average rank. Ranked 1st {r['Times ranked 1st']} times, top 10 in "
-                           f"{r['Top-10 ranks']} of {r['Ranks counted']}.")
-                st.caption(f"Marks {r['Average %']:.1f}%, {num(r['Gap to class avg'], '{:+.1f}')} against class "
-                           f"average. {r['Tests taken']} of {r['Tests held']} tests taken.")
+        st.html('<div class="cards">' + "".join(map(student_card, t.to_dict("records"))) + "</div>")
     if "Biology" in set(d.Subject):
         st.caption("The gap to class average leaves out Biology, which has no class average in the sheet.")
 
@@ -188,8 +252,8 @@ with tabs[0]:
             (rank_axis if by_rank else style)(fig, 360).update_layout(hovermode="x unified")
             fig.update_xaxes(tickformat="%b %Y", dtick="M1", hoverformat="%b %Y")
             show(fig, "months")
-    st.subheader("All statistics")
-    table(S, "sum")
+    st.subheader("Summary table")
+    stats_table(S, "sum")
     st.subheader("Recent trend")
     st.caption("Latest 10 tests in each subject against the 10 before. 'Places gained' above zero means a better rank. 'Change vs class' allows for harder "
                "or easier papers, by comparing the gap to class average.")
@@ -205,10 +269,10 @@ with tabs[1]:
     k[1].metric("Times ranked 1st", s["Times ranked 1st"])
     k[2].metric("Top-10 ranks", s["Top-10 ranks"], help=f"Out of {s['Ranks counted']} ranks")
     k[3].metric("Average marks", f"{s['Average %']:.1f}%")
-    k[4].metric("Gap to class average", num(s["Gap to class avg"], "{:+.1f}"),
+    k[4].metric("Vs class avg", num(s["Gap to class avg"], "{:+.1f}"),
                 help=f"Tests with a class average only. Gap to class highest: {num(s['Gap to highest'])}")
     k[5].metric("Tests taken", s["Tests taken"], help=f"Out of {s['Tests held']} held")
-    with st.container(border=True):
+    with st.container(border=True, key="card_key"):
         st.markdown("**Key points**\n" + "\n".join(f"- {o}" for o in D.observations(d, one, zero)))
     a, b = st.columns(2)
     sub = D.summary(g, "Subject", zero).sort_values("Average rank")
@@ -248,12 +312,11 @@ with tabs[1]:
         st.subheader("Average marks by subject and month")
         show(by_month("Average %", "%"), "stu_mo")
     st.subheader("Subjects")
-    table(sub, "stu_sub")
+    stats_table(sub, "stu_sub")
     st.subheader("DCT and Weekly tests")
-    table(D.summary(g, "Exam_Type", zero).rename(columns={"Exam_Type": "Exam type"}), "stu_ex")
-    st.download_button(f"Download {one}'s report (PDF)", lambda: R.pdf(d, [one], scope, zero),
-                       f"{one.replace(' ', '_')}_report.pdf", "application/pdf", key="dl_one", type="primary",
-                       on_click="ignore")
+    stats_table(D.summary(g, "Exam_Type", zero).rename(columns={"Exam_Type": "Exam type"}), "stu_ex")
+    download(st, f"Download {one}'s report (PDF)", lambda: R.pdf(d, [one], scope, zero),
+                       f"{one.replace(' ', '_')}_report.pdf", "application/pdf", key="dl_one", type="primary")
 
 # -------------------------------------------------------------------- chapters
 with tabs[2]:
@@ -289,7 +352,7 @@ with tabs[2]:
     show(fig, "chap")
     st.caption("Same order as above. Chapters with one or two tests can move a lot on a single result. "
                "Spelling variants of a chapter are grouped together.")
-    table(t, "chap_t")
+    stats_table(t, "chap_t")
 
 # ------------------------------------------------------------ class comparison
 with tabs[3]:
@@ -347,17 +410,19 @@ with tabs[5]:
 
 # ------------------------------------------------------------------- downloads
 with tabs[6]:
-    with st.container(border=True):
+    if WEB:
+        st.caption("Click a file to prepare it, which can take a few seconds. Then click Save file.")
+    with st.container(border=True, key="card_clean"):
         st.markdown("**Clean sheet**")
         st.write("Your whole sheet with the errors fixed and repeats removed, in the same columns, plus the chapter "
                  "and paper total. It ignores the filters above. The Excel file also lists every change.")
         x, y, _ = st.columns([1.2, 1.2, 3])
-        x.download_button("Download clean sheet (Excel)", lambda: R.clean_excel(full, issues), "clean_sheet.xlsx",
+        download(x, "Download clean sheet (Excel)", lambda: R.clean_excel(full, issues), "clean_sheet.xlsx",
                           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary",
-                          key="dl_cx", on_click="ignore", width="stretch")
-        y.download_button("Download clean sheet (CSV)",
+                          key="dl_cx", width="stretch")
+        download(y, "Download clean sheet (CSV)",
                           lambda: R.clean_sheet(full).to_csv(index=False).encode("utf-8-sig"), "clean_sheet.csv",
-                          "text/csv", key="dl_cc", on_click="ignore", width="stretch")
+                          "text/csv", key="dl_cc", width="stretch")
     st.subheader("PDF for each student")
     st.caption("Follows the filters above, except exam type: each file here covers either all tests or Weekly tests only.")
     sets = [("All tests", any_kind, scope_for("All")),
@@ -367,30 +432,29 @@ with tabs[6]:
         row[0].write(n)
         for col, (label, part, sc) in zip(row[1:], sets):
             count = int((part[part.Name == n].Status == "Present").sum())
-            col.download_button(f"{label} ({count})",
+            download(col, f"{label} ({count})",
                                 lambda n=n, label=label, part=part, sc=sc: R.pdf(part, [n], sc, zero, title=label),
                                 f"{n.replace(' ', '_')}_{label.replace(' ', '_')}.pdf", "application/pdf",
-                                key=f"pdf_{label}_{n}", on_click="ignore", width="stretch", disabled=not count)
-    st.download_button("Download all of these (ZIP)", lambda: R.pdf_zip(sets, zero), "student_pdfs.zip",
-                       "application/zip", type="primary", key="dl_zip", on_click="ignore")
+                                key=f"pdf_{label}_{n}", width="stretch", disabled=not count)
+    download(st, "Download all of these (ZIP)", lambda: R.pdf_zip(sets, zero), "student_pdfs.zip",
+                       "application/zip", type="primary", key="dl_zip")
     st.subheader("Reports")
     st.caption(f"Reports follow the filters above. Now: {scope}; {len(names)} students.")
     a, b, c3 = st.columns(3)
-    with a.container(border=True):
+    with a.container(border=True, key="card_a", height="stretch"):
         st.markdown("**Full analysis (Excel)**")
         st.write("Student, subject, chapter, month and exam type statistics, trends, every test, and data checks.")
-        st.download_button("Download Excel", lambda: R.excel(d, issues, scope, zero), "student_analysis.xlsx",
+        download(st, "Download Excel", lambda: R.excel(d, issues, scope, zero), "student_analysis.xlsx",
                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary",
-                           key="dl_x", on_click="ignore")
-    with b.container(border=True):
+                           key="dl_x")
+    with b.container(border=True, key="card_b", height="stretch"):
         st.markdown("**Combined report (PDF)**")
         st.write("A summary page, then every student, in one file.")
-        log = st.checkbox("Include the list of every test", True)
-        st.download_button("Download PDF", lambda: R.pdf(d, names, scope, zero, log),
-                           "all_students_report.pdf", "application/pdf", type="primary", key="dl_p",
-                           on_click="ignore")
-    with c3.container(border=True):
+        log = st.checkbox("Include the list of every test", True, key="log")
+        download(st, "Download PDF", lambda: R.pdf(d, names, scope, zero, log),
+                           "all_students_report.pdf", "application/pdf", type="primary", key="dl_p")
+    with c3.container(border=True, key="card_c3", height="stretch"):
         st.markdown("**Filtered test results (CSV)**")
         st.write("One row per student per test for the current filters, with gaps to class average and highest.")
-        st.download_button("Download CSV", R.test_table(d).to_csv(index=False).encode("utf-8-sig"),
-                           "test_results.csv", "text/csv", type="primary", key="dl_c", on_click="ignore")
+        download(st, "Download CSV", lambda: R.test_table(d).to_csv(index=False).encode("utf-8-sig"),
+                           "test_results.csv", "text/csv", type="primary", key="dl_c")

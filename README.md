@@ -9,9 +9,9 @@ On another computer, first run `python3 -m venv .venv && .venv/bin/pip install -
 - `report.py`: Excel and PDF reports
 - `data/class11_data.csv`: the sheet shown by default. Replace it, or upload a newer CSV in the sidebar.
 
-The sheet holds students' names and results. Keep this repository private, and limit who can open the hosted app.
+## Web version
 
-## Hosting on Streamlit Community Cloud
+https://mujeeb313.github.io/student-dashboard/ runs the same app inside the visitor's browser (`index.html`, using stlite).
+The first load takes about 20 seconds or more. Pushing to `main` updates it.
 
-At https://share.streamlit.io choose Create app, then this repository, branch `main`, main file `app.py`.
-Under the app's Settings > Sharing, allow only the people who should see it.
+This repository and the web version are public, including the students' names and results in `data/`.

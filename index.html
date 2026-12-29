@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Student performance</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@1.16.0/build/stlite.css" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import { mount } from "https://cdn.jsdelivr.net/npm/@stlite/browser@1.16.0/build/stlite.js";
+      const file = (p) => ({ url: new URL(p, location.href).href });
+      mount(
+        {
+          requirements: ["pandas", "plotly", "matplotlib", "reportlab<5", "xlsxwriter"],
+          entrypoint: "app.py",
+          files: {
+            "app.py": file("app.py"),
+            "data.py": file("data.py"),
+            "report.py": file("report.py"),
+            "data/class11_data.csv": file("data/class11_data.csv"),
+            ".streamlit/config.toml": file(".streamlit/config.toml"),
+          },
+        },
+        document.getElementById("root"),
+      );
+    </script>
+  </body>
+</html>
